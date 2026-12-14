@@ -732,6 +732,7 @@ int main(int argc, char** argv) {
       int(W), int(H), fvx, fvy, fvw, fvh,
       [&](float x, float y, ck::TouchAction a) { manager.send_touch(x, y, a); },
       rot_deg);
+  mapper.set_command_sender([&](ck::Command c) { manager.send_command(c); });
   if (const char* g = std::getenv("CARLINKIT_POINTER_GAIN"); g != nullptr)
     mapper.set_pointer_gain(std::strtod(g, nullptr));
   if (const char* g = std::getenv("CARLINKIT_DRAG_GAIN"); g != nullptr)

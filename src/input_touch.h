@@ -20,12 +20,14 @@
 #include <variant>
 
 #include "protocol.h"
+#include "input_rotary.h"
 
 namespace ck {
 
 class TouchMapper {
  public:
   using SendFn = std::function<void(float x, float y, TouchAction action)>;
+  using CmdFn = std::function<void(Command cmd)>;
 
   // rot_deg is the display rotation (0/90/180/270). The video rect
   // (vx,vy,vw,vh) is in screen space (its extent already swapped for 90/270);
@@ -50,6 +52,7 @@ class TouchMapper {
         cy_(dh / 2.0) {}
 
   [[nodiscard]] bool quit() const { return quit_; }
+  void set_command_sender(CmdFn fn) { send_cmd_ = std::move(fn); }
 
   // Pointer speed multiplier applied to relative mouse motion (the bare
   // libinput deltas feel slow on a large display).
@@ -90,6 +93,8 @@ class TouchMapper {
     if (const auto* ke = std::get_if<drm::input::KeyboardEvent>(&ev)) {
       if (ke->pressed && (ke->key == KEY_ESC || ke->key == KEY_Q))
         quit_ = true;
+      else
+        dispatch_rotary_key(ke->key, ke->pressed, send_cmd_);
       return;
     }
     if (const auto* pe = std::get_if<drm::input::PointerEvent>(&ev)) {
@@ -235,6 +240,7 @@ class TouchMapper {
 
   int dw_, dh_, vx_, vy_, vw_, vh_;
   SendFn send_;
+  CmdFn send_cmd_;
   int rot_deg_ = 0;  // display rotation; un-rotates touches in to_video
   double gain_ = 2.5;
   double drag_gain_ =

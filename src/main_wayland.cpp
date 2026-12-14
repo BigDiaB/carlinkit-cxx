@@ -39,6 +39,7 @@
 #include "dongle.h"
 #include "dongle_manager.h"
 #include "protocol.h"
+#include "input_rotary.h"
 #include "software_decoder_source.h"
 #include "vaapi_decoder_source.h"
 #include "wayland_shm_sink.h"
@@ -162,12 +163,21 @@ class WlTouchHandler : public wayland::client::CWlTouch<WlTouchHandler> {
   void OnMotion(uint32_t, int32_t id, wl_fixed_t x, wl_fixed_t y) override;
 };
 
+// Keyboard: forwards rotary / D-pad / media keys to the dongle.
+class WlKeyboardHandler
+    : public wayland::client::CWlKeyboard<WlKeyboardHandler> {
+ public:
+  App* app_ = nullptr;
+  void OnKey(uint32_t, uint32_t, uint32_t key, uint32_t state) override;
+};
+
 // Seat: create the pointer / touch handlers as the capabilities advertise them.
 class WlSeatHandler : public wayland::client::CWlSeat<WlSeatHandler> {
  public:
   App* app_ = nullptr;
   wl::WlPtr<WlPointerHandler> pointer_;
   wl::WlPtr<WlTouchHandler> touch_;
+  wl::WlPtr<WlKeyboardHandler> keyboard_;
   void OnCapabilities(uint32_t caps) override;
 };
 
@@ -195,6 +205,7 @@ class App {
   void OnTouchDown(int32_t id, double x, double y);
   void OnTouchMotion(int32_t id, double x, double y);
   void OnTouchUp(int32_t id);
+  void OnKey(uint32_t key, bool pressed);
 
  private:
   bool Connect();
@@ -675,6 +686,13 @@ void App::OnTouchUp(int32_t id) {
   }
 }
 
+void App::OnKey(uint32_t key, bool pressed) {
+  if (mgr_ != nullptr) {
+    ck::dispatch_rotary_key(
+        key, pressed, [this](ck::Command c) { mgr_->send_command(c); });
+  }
+}
+
 // ── Seat / pointer / touch handler bodies (forward to the App)
 // ────────────────
 void WlPointerHandler::OnMotion(uint32_t, wl_fixed_t sx, wl_fixed_t sy) {
@@ -716,12 +734,23 @@ void WlTouchHandler::OnMotion(uint32_t,
     app_->OnTouchMotion(id, wl_fixed_to_double(x), wl_fixed_to_double(y));
 }
 
+void WlKeyboardHandler::OnKey(uint32_t,
+                              uint32_t,
+                              uint32_t key,
+                              uint32_t state) {
+  constexpr uint32_t kPressed = 1;  // WL_KEYBOARD_KEY_STATE_PRESSED
+  if (app_ != nullptr)
+    app_->OnKey(key, state == kPressed);
+}
+
 void WlSeatHandler::OnCapabilities(uint32_t caps) {
   using namespace wayland::client;
   const bool has_ptr =
       (caps & static_cast<uint32_t>(WlSeatCapability::Pointer)) != 0u;
   const bool has_touch =
       (caps & static_cast<uint32_t>(WlSeatCapability::Touch)) != 0u;
+  const bool has_kbd =
+      (caps & static_cast<uint32_t>(WlSeatCapability::Keyboard)) != 0u;
   if (has_ptr && pointer_.IsNull()) {
     if (wl_proxy* raw =
             wl::construct<wl_pointer_traits, wl_seat_traits::Op::GetPointer>(
@@ -736,6 +765,14 @@ void WlSeatHandler::OnCapabilities(uint32_t caps) {
                 *this)) {
       touch_.Get()->app_ = app_;
       touch_.Get()->_SetProxy(raw);
+    }
+  }
+  if (has_kbd && keyboard_.IsNull()) {
+    if (wl_proxy* raw =
+            wl::construct<wl_keyboard_traits, wl_seat_traits::Op::GetKeyboard>(
+                *this)) {
+      keyboard_.Get()->app_ = app_;
+      keyboard_.Get()->_SetProxy(raw);
     }
   }
 }
