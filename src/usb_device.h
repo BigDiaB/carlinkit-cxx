@@ -11,7 +11,7 @@ namespace ck {
 
 // Default Carlinkit "Auto Box" identity.
 constexpr uint16_t kDongleVid = 0x1314;
-constexpr uint16_t kDonglePid = 0x1520;  // 0x1521 also seen
+constexpr uint16_t kDonglePid = 0x1521;  // 0x1521 also seen
 
 // RAII libusb wrapper specialised for the dongle's single vendor interface.
 // Provides synchronous bulk I/O. Bulk-IN buffers should be obtained from

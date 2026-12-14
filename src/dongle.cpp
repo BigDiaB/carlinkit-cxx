@@ -128,12 +128,13 @@ bool Dongle::start() {
   send(ck::send_number(file::kHandDrive, cfg_.hand));
   send(ck::send_number(file::kChargeMode, 1));
   send(ck::send_string(file::kBoxName, cfg_.boxName));
-  send(ck::send_box_settings(cfg_, now_ms()));
-  send(ck::send_command(Command::WifiEnable));
+  send(ck::send_number(file::kAndroidWorkMode, 1));
+  send(ck::send_box_settings(cfg_, now_ms()));  send(ck::send_command(Command::WifiEnable));
   send(ck::send_command(cfg_.wifi5g ? Command::Wifi5g : Command::Wifi24g));
   send(ck::send_command(cfg_.boxMic ? Command::BoxMic : Command::Mic));
   send(ck::send_command(cfg_.audioTransferMode ? Command::AudioTransferOn
                                                : Command::AudioTransferOff));
+
 
   heart_ = std::thread([this] { heartbeat_loop(); });
 

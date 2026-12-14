@@ -602,11 +602,17 @@ void App::RenderIfReady() {
   surf_h_ = static_cast<int32_t>(fh);
   if (viewport_.Get() != nullptr && viewport_.Get()->GetProxy() != nullptr &&
       width_ > 0 && height_ > 0 && fw > 0 && fh > 0) {
-    const double fit = std::min(static_cast<double>(width_) / fw,
+      const double fit = std::min(static_cast<double>(width_) / fw,
                                 static_cast<double>(height_) / fh);
-    surf_w_ = static_cast<int32_t>(std::lround(fw * fit));
-    surf_h_ = static_cast<int32_t>(std::lround(fh * fit));
-    viewport_.Get()->SetDestination(surf_w_, surf_h_);
+      surf_w_ = static_cast<int32_t>(std::lround(fw * fit));
+      surf_h_ = static_cast<int32_t>(std::lround(fh * fit));
+      viewport_.Get()->SetDestination(surf_w_, surf_h_);
+
+      if (xdg_toplevel_.Get() != nullptr &&
+        xdg_toplevel_.Get()->GetProxy() != nullptr) {
+        xdg_toplevel_.Get()->SetMinSize(surf_w_, surf_h_);
+        xdg_toplevel_.Get()->SetMaxSize(surf_w_, surf_h_);
+     }
   }
   RequestFrameCallback();
   if (have_presentation_)
@@ -625,11 +631,10 @@ void App::OnFrameReady(uint32_t /*time_ms*/) {
 void App::SendTouchNorm(double x, double y, ck::TouchAction a) {
   if (mgr_ == nullptr || surf_w_ <= 0 || surf_h_ <= 0)
     return;
-  // Surface-local coordinates are already in the video's frame: the compositor
-  // delivers input in the (output-transformed) surface space, so any panel
-  // rotation is handled upstream and needs no un-rotation here.
-  last_nx_ = static_cast<float>(std::clamp(x / surf_w_, 0.0, 1.0));
-  last_ny_ = static_cast<float>(std::clamp(y / surf_h_, 0.0, 1.0));
+  const double off_x = (width_ > surf_w_) ? (width_ - surf_w_) * 0.5 : 0.0;
+  const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
+  last_nx_ = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
+  last_ny_ = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
   mgr_->send_touch(last_nx_, last_ny_, a);
 }
 
