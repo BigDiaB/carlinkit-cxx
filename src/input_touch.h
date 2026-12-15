@@ -16,11 +16,14 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <cstdio>
 #include <mutex>
 #include <variant>
+#include <vector>
 
-#include "protocol.h"
 #include "input_rotary.h"
+#include "protocol.h"
+#include "touch_variants.h"
 
 namespace ck {
 
@@ -49,10 +52,19 @@ class TouchMapper {
         send_(std::move(send)),
         rot_deg_(rot_deg),
         cx_(dw / 2.0),
-        cy_(dh / 2.0) {}
+        cy_(dh / 2.0) {
+    out_.set_single_sender(send_);
+    out_.announce();
+  }
 
   [[nodiscard]] bool quit() const { return quit_; }
   void set_command_sender(CmdFn fn) { send_cmd_ = std::move(fn); }
+  // Log touch events (slot, mapped position, contact id) to stderr.
+  void set_touch_debug(bool on) { out_.set_debug(on); }
+  // Raw frame sender for the multi-touch variants (F7/F8 cycle them).
+  void set_frame_sender(TouchOutput::FrameFn fn) {
+    out_.set_frame_sender(std::move(fn));
+  }
 
   // Pointer speed multiplier applied to relative mouse motion (the bare
   // libinput deltas feel slow on a large display).
@@ -91,6 +103,8 @@ class TouchMapper {
 
   void handle(const drm::input::InputEvent& ev) {
     if (const auto* ke = std::get_if<drm::input::KeyboardEvent>(&ev)) {
+      if (out_.handle_key(ke->key, ke->pressed))
+        return;
       if (ke->pressed && (ke->key == KEY_ESC || ke->key == KEY_Q))
         quit_ = true;
       else
@@ -181,26 +195,38 @@ class TouchMapper {
 
   void handle_touch(const drm::input::TouchEvent& te) {
     using T = drm::input::TouchEvent::Type;
+    // libinput reports slot -1 for single-contact digitizers: use slot 0.
+    const int32_t slot = te.slot >= 0 ? te.slot : 0;
     switch (te.type) {
-      case T::Down:
-        down_ = true;
-        emit(TouchAction::Down, te.x, te.y);
+      case T::Down: {
+        float x = 0.f, y = 0.f;
+        if (!to_video(te.x, te.y, x, y))
+          return;  // finger landed outside the video: ignore this contact
+        out_.down(slot, x, y);
         break;
-      case T::Motion:
-        if (down_)
-          emit(TouchAction::Move, te.x, te.y);
+      }
+      case T::Motion: {
+        if (!out_.has(slot))
+          return;
+        float x = 0.f, y = 0.f;
+        if (to_video(te.x, te.y, x, y))
+          out_.move(slot, x, y);
         break;
+      }
       case T::Up:
-      case T::Cancel:
-        // libinput touch-up carries no coords; release at the last position.
-        if (down_)
-          send_(last_x_, last_y_, TouchAction::Up);
-        down_ = false;
+        out_.up(slot);
         break;
-      default:  // Frame
+      case T::Cancel:
+        out_.cancel_all();
+        flush_touch_frame();  // lift everything right away
+        break;
+      case T::Frame:
+        flush_touch_frame();
         break;
     }
   }
+
+  void flush_touch_frame() { out_.flush(); }
 
   void handle_pointer(const drm::input::PointerEvent& pe) {
     if (const auto* m = std::get_if<drm::input::PointerMotionEvent>(&pe)) {
@@ -247,6 +273,8 @@ class TouchMapper {
       5.0;  // while a button is held; tune via CARLINKIT_DRAG_GAIN
   float last_x_ = 0.5F, last_y_ = 0.5F;
   bool down_ = false;  // input-thread only
+  // Touchscreen contacts (input-thread only), independent of the mouse state.
+  TouchOutput out_;
   // Drag-motion coalescing (input-thread only). ~90 Hz mimics a touchscreen.
   std::chrono::steady_clock::time_point last_move_{};
   std::chrono::microseconds touch_interval_{11111};

@@ -47,6 +47,10 @@ class DongleManager {
   }
   bool send_command(Command c) { return send(ck::send_command(c)); }
 
+  void send_multitouch(const std::vector<TouchPoint>& pts) {
+    send(ck::send_multitouch(pts));
+  }
+
   [[nodiscard]] bool connected() const { return connected_; }
 
  private:

@@ -20,11 +20,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -40,6 +42,7 @@
 #include "dongle_manager.h"
 #include "protocol.h"
 #include "input_rotary.h"
+#include "touch_variants.h"
 #include "software_decoder_source.h"
 #include "vaapi_decoder_source.h"
 #include "wayland_shm_sink.h"
@@ -161,6 +164,8 @@ class WlTouchHandler : public wayland::client::CWlTouch<WlTouchHandler> {
               wl_fixed_t y) override;
   void OnUp(uint32_t, uint32_t, int32_t id) override;
   void OnMotion(uint32_t, int32_t id, wl_fixed_t x, wl_fixed_t y) override;
+  void OnFrame() override;
+  void OnCancel() override;
 };
 
 // Keyboard: forwards rotary / D-pad / media keys to the dongle.
@@ -205,6 +210,8 @@ class App {
   void OnTouchDown(int32_t id, double x, double y);
   void OnTouchMotion(int32_t id, double x, double y);
   void OnTouchUp(int32_t id);
+  void OnTouchFrame();
+  void OnTouchCancel();
   void OnKey(uint32_t key, bool pressed);
 
  private:
@@ -217,7 +224,6 @@ class App {
   void RenderIfReady();
   void RequestFrameCallback();
   void SendTouchNorm(double x, double y, ck::TouchAction a);
-  void SendTouchUp();
 
   wl::DisplayHandle display_;
   wl::CRegistry registry_;
@@ -244,7 +250,7 @@ class App {
 
   int32_t surf_w_ = 0, surf_h_ = 0;  // surface logical size (viewport dest)
   bool ptr_down_ = false;            // pointer-drag as touch
-  int32_t touch_id_ = -1;            // primary touch contact forwarded
+  ck::TouchOutput touches_;
   float last_nx_ = 0.5F, last_ny_ = 0.5F;  // last touch point (for a bare Up)
 
   uint32_t compositor_name_ = 0, compositor_ver_ = 0;
@@ -649,12 +655,6 @@ void App::SendTouchNorm(double x, double y, ck::TouchAction a) {
   mgr_->send_touch(last_nx_, last_ny_, a);
 }
 
-void App::SendTouchUp() {
-  // wl_touch.up carries no coordinates; release at the last known point.
-  if (mgr_ != nullptr)
-    mgr_->send_touch(last_nx_, last_ny_, ck::TouchAction::Up);
-}
-
 void App::OnPointerMotion(double x, double y) {
   if (ptr_down_)
     SendTouchNorm(x, y, ck::TouchAction::Move);
@@ -668,25 +668,41 @@ void App::OnPointerButton(double x, double y, uint32_t button, bool pressed) {
 }
 
 void App::OnTouchDown(int32_t id, double x, double y) {
-  if (touch_id_ == -1) {  // forward the first (primary) contact only
-    touch_id_ = id;
-    SendTouchNorm(x, y, ck::TouchAction::Down);
-  }
+  if (surf_w_ <= 0 || surf_h_ <= 0)
+    return;
+  const double off_x = (width_ > surf_w_) ? (width_ - surf_w_) * 0.5 : 0.0;
+  const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
+  const float nx = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
+  const float ny = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
+  touches_.down(id, nx, ny);
 }
 
 void App::OnTouchMotion(int32_t id, double x, double y) {
-  if (id == touch_id_)
-    SendTouchNorm(x, y, ck::TouchAction::Move);
+  if (surf_w_ <= 0 || surf_h_ <= 0)
+    return;
+  const double off_x = (width_ > surf_w_) ? (width_ - surf_w_) * 0.5 : 0.0;
+  const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
+  touches_.move(id,
+                static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0)),
+                static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0)));
 }
 
 void App::OnTouchUp(int32_t id) {
-  if (id == touch_id_) {
-    touch_id_ = -1;
-    SendTouchUp();
-  }
+  touches_.up(id);
+}
+
+void App::OnTouchCancel() {
+  touches_.cancel_all();
+  OnTouchFrame();
+}
+
+void App::OnTouchFrame() {
+  touches_.flush();
 }
 
 void App::OnKey(uint32_t key, bool pressed) {
+  if (touches_.handle_key(key, pressed))  // F7/F8: cycle touch variants
+    return;
   if (mgr_ != nullptr) {
     ck::dispatch_rotary_key(
         key, pressed, [this](ck::Command c) { mgr_->send_command(c); });
@@ -732,6 +748,16 @@ void WlTouchHandler::OnMotion(uint32_t,
                               wl_fixed_t y) {
   if (app_ != nullptr)
     app_->OnTouchMotion(id, wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+
+void WlTouchHandler::OnFrame() {
+  if (app_ != nullptr)
+    app_->OnTouchFrame();
+}
+
+void WlTouchHandler::OnCancel() {
+  if (app_ != nullptr)
+    app_->OnTouchCancel();
 }
 
 void WlKeyboardHandler::OnKey(uint32_t,
@@ -835,6 +861,16 @@ int App::Run() {
   ck::DongleManager manager(cfg, sink);
   mgr = &manager;
   mgr_ = &manager;  // drives touch output from the input hooks
+  if (const char* d = std::getenv("CARLINKIT_TOUCH_DEBUG"); d != nullptr)
+    touches_.set_debug(std::strcmp(d, "0") != 0);
+  touches_.set_single_sender([this](float x, float y, ck::TouchAction a) {
+    last_nx_ = x;
+    last_ny_ = y;
+    mgr_->send_touch(x, y, a);
+  });
+  touches_.set_frame_sender(
+      [this](std::vector<uint8_t> f) { mgr_->send(std::move(f)); });
+  touches_.announce();
   std::fprintf(stderr, "waiting for dongle + phone (wifi+BT on, nearby)...\n");
   manager.start();
   std::fprintf(stderr, "carlinkit-wayland: presenting — Ctrl-C to quit\n");

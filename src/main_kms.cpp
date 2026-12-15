@@ -733,12 +733,17 @@ int main(int argc, char** argv) {
       [&](float x, float y, ck::TouchAction a) { manager.send_touch(x, y, a); },
       rot_deg);
   mapper.set_command_sender([&](ck::Command c) { manager.send_command(c); });
+  mapper.set_frame_sender(
+      [&](std::vector<uint8_t> f) { manager.send(std::move(f)); });
   if (const char* g = std::getenv("CARLINKIT_POINTER_GAIN"); g != nullptr)
     mapper.set_pointer_gain(std::strtod(g, nullptr));
   if (const char* g = std::getenv("CARLINKIT_DRAG_GAIN"); g != nullptr)
     mapper.set_drag_gain(std::strtod(g, nullptr));
   if (const char* h = std::getenv("CARLINKIT_TOUCH_HZ"); h != nullptr)
     mapper.set_touch_rate_hz(std::strtod(h, nullptr));
+  // CARLINKIT_TOUCH_DEBUG=1 logs every touch frame.
+  if (const char* d = std::getenv("CARLINKIT_TOUCH_DEBUG"); d != nullptr)
+    mapper.set_touch_debug(std::strcmp(d, "0") != 0);
   std::optional<drm::input::Seat> seat;
   if (auto sr = drm::input::Seat::open(); sr) {
     seat.emplace(std::move(*sr));

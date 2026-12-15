@@ -59,12 +59,13 @@ enum class Command : uint32_t {
   Wifi24g = 24,
   Wifi5g = 25,
   Frame = 12,
-  Left = 100,
-  Right = 101,
-  Up = 102,
-  Down = 103,
-  SelectDown = 104,
-  SelectUp = 105,
+  Left = 100,        // knob turn left
+  Right = 101,       // knob turn right
+  StickLeft = 111,   // stick tilt left  (verified on hardware)
+  StickRight = 112,  // stick tilt right (verified on hardware)
+  Up = 113,          // stick tilt up    (verified on hardware)
+  Down = 114,        // stick tilt down  (verified on hardware)
+  Select = 104,      // stick/knob press (verified; 105 = release, unused)
   Back = 106,
   Home = 200,
   Play = 201,
@@ -316,7 +317,10 @@ inline std::vector<uint8_t> send_audio(const int16_t* pcm, size_t samples) {
 }
 
 // Single-touch. x,y are normalized [0,1]; encoded as fixed-point 0..10000.
-inline std::vector<uint8_t> send_touch(float x, float y, TouchAction action) {
+inline std::vector<uint8_t> send_touch(float x,
+                                       float y,
+                                       TouchAction action,
+                                       uint32_t flags = 0) {
   auto clamp01 = [](float v) { return v < 0 ? 0.f : (v > 1 ? 1.f : v); };
   const auto fx = static_cast<uint32_t>(clamp01(x) * 10000.f);
   const auto fy = static_cast<uint32_t>(clamp01(y) * 10000.f);
@@ -324,8 +328,42 @@ inline std::vector<uint8_t> send_touch(float x, float y, TouchAction action) {
   put_u32(p, static_cast<uint32_t>(action));
   put_u32(p, fx);
   put_u32(p, fy);
-  put_u32(p, 0);  // flags
+  put_u32(p, flags);  // flags (variant experiment: finger id)
   return frame(MessageType::Touch, p);
 }
+
+enum class MultiTouchAction : uint32_t {
+  Up = 0,
+  Down = 1,
+  Move = 2,
+};
+
+struct TouchPoint {
+  float x;
+  float y;
+  MultiTouchAction action;
+  uint32_t id;
+};
+
+inline void put_f32(std::vector<uint8_t>& b, float v) {
+  uint32_t u = 0;
+  std::memcpy(&u, &v, 4);
+  put_u32(b, u);
+}
+
+inline std::vector<uint8_t> send_multitouch(
+    const std::vector<TouchPoint>& points) {
+  auto clamp01 = [](float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); };
+  std::vector<uint8_t> p;
+  p.reserve(points.size() * 16);
+  for (const auto& pt : points) {
+    put_f32(p, clamp01(pt.x));
+    put_f32(p, clamp01(pt.y));
+    put_u32(p, static_cast<uint32_t>(pt.action));
+    put_u32(p, pt.id);
+  }
+  return frame(MessageType::MultiTouch, p);
+}
+
 
 }  // namespace ck
