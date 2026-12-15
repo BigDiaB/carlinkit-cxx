@@ -224,6 +224,7 @@ class App {
   void RenderIfReady();
   void RequestFrameCallback();
   void SendTouchNorm(double x, double y, ck::MultiTouchAction a);
+  void SendTouchPoints(const std::vector<ck::TouchPoint>& points);
 
   wl::DisplayHandle display_;
   wl::CRegistry registry_;
@@ -654,20 +655,28 @@ void App::SendTouchNorm(double x, double y, ck::MultiTouchAction a) {
   last_nx_ = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
   last_ny_ = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
   switch (a) {
-    case ck::MultiTouchAction::Down:
-      if (!touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_) &&
-          touch_debug_)
-        std::fprintf(stderr,
-                     "[touch] pointer ignored: five contacts active\n");
+    case ck::MultiTouchAction::Down: {
+      ck::TouchPoint point{};
+      if (!touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_, point)) {
+        if (touch_debug_)
+          std::fprintf(stderr,
+                       "[touch] pointer ignored: five contacts active\n");
+      } else {
+        SendTouchPoints({point});
+      }
       break;
+    }
     case ck::MultiTouchAction::Move:
       touches_.move(ck::kPointerTouchKey, last_nx_, last_ny_);
+      OnTouchFrame();
       break;
-    case ck::MultiTouchAction::Up:
-      touches_.up(ck::kPointerTouchKey);
+    case ck::MultiTouchAction::Up: {
+      ck::TouchPoint point{};
+      if (touches_.up(ck::kPointerTouchKey, point))
+        SendTouchPoints({point});
       break;
+    }
   }
-  OnTouchFrame();
 }
 
 void App::OnPointerMotion(double x, double y) {
@@ -690,9 +699,14 @@ void App::OnTouchDown(int32_t id, double x, double y) {
   const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
   const float nx = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
   const float ny = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
-  if (!touches_.down(id, nx, ny) && touch_debug_)
-    std::fprintf(stderr, "[touch] contact %d ignored: five contacts active\n",
-                 id);
+  ck::TouchPoint point{};
+  if (!touches_.down(id, nx, ny, point)) {
+    if (touch_debug_)
+      std::fprintf(stderr, "[touch] contact %d ignored: five contacts active\n",
+                   id);
+  } else {
+    SendTouchPoints({point});
+  }
 }
 
 void App::OnTouchMotion(int32_t id, double x, double y) {
@@ -706,17 +720,26 @@ void App::OnTouchMotion(int32_t id, double x, double y) {
 }
 
 void App::OnTouchUp(int32_t id) {
-  touches_.up(id);
+  ck::TouchPoint point{};
+  if (touches_.up(id, point))
+    SendTouchPoints({point});
 }
 
 void App::OnTouchCancel() {
-  touches_.cancel_all();
-  OnTouchFrame();
+  std::vector<ck::TouchPoint> points;
+  touches_.cancel_all(points);
+  for (const auto& point : points)
+    SendTouchPoints({point});
 }
 
 void App::OnTouchFrame() {
   std::vector<ck::TouchPoint> points;
-  if (mgr_ == nullptr || !touches_.take_multi(points))
+  if (touches_.take_multi(points))
+    SendTouchPoints(points);
+}
+
+void App::SendTouchPoints(const std::vector<ck::TouchPoint>& points) {
+  if (mgr_ == nullptr || points.empty())
     return;
   if (touch_debug_) {
     std::fprintf(stdout, "[touch] frame, %zu contact(s):", points.size());
