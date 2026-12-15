@@ -655,7 +655,10 @@ void App::SendTouchNorm(double x, double y, ck::MultiTouchAction a) {
   last_ny_ = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
   switch (a) {
     case ck::MultiTouchAction::Down:
-      touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_);
+      if (!touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_) &&
+          touch_debug_)
+        std::fprintf(stderr,
+                     "[touch] pointer ignored: five contacts active\n");
       break;
     case ck::MultiTouchAction::Move:
       touches_.move(ck::kPointerTouchKey, last_nx_, last_ny_);
@@ -687,7 +690,9 @@ void App::OnTouchDown(int32_t id, double x, double y) {
   const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
   const float nx = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
   const float ny = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
-  touches_.down(id, nx, ny);
+  if (!touches_.down(id, nx, ny) && touch_debug_)
+    std::fprintf(stderr, "[touch] contact %d ignored: five contacts active\n",
+                 id);
 }
 
 void App::OnTouchMotion(int32_t id, double x, double y) {

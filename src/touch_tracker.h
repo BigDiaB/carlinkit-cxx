@@ -17,6 +17,7 @@ inline constexpr int64_t kPointerTouchKey =
 class TouchTracker {
   struct Contact {
     int64_t key;
+    uint32_t id;
     float x;
     float y;
     MultiTouchAction action;
@@ -26,16 +27,20 @@ class TouchTracker {
 
  public:
   // `key` identifies a contact on the input side (libinput slot / wl_touch id).
-  void down(int64_t key, float x, float y) {
+  bool down(int64_t key, float x, float y) {
     auto it = find(key);
     if (it != contacts_.end()) {  // duplicate Down: re-announce in place
       it->x = x;
       it->y = y;
       it->action = MultiTouchAction::Down;
     } else {
-      contacts_.push_back(Contact{key, x, y, MultiTouchAction::Down});
+      if (contacts_.size() >= kMaxMultiTouchPoints)
+        return false;
+      contacts_.push_back(
+          Contact{key, lowest_free_id(), x, y, MultiTouchAction::Down});
     }
     dirty_ = true;
+    return true;
   }
 
   void move(int64_t key, float x, float y) {
@@ -78,8 +83,7 @@ class TouchTracker {
     dirty_ = false;
     out.clear();
     for (auto it = contacts_.begin(); it != contacts_.end();) {
-      out.push_back(TouchPoint{it->x, it->y, it->action,
-                               static_cast<uint32_t>(out.size())});
+      out.push_back(TouchPoint{it->x, it->y, it->action, it->id});
       if (it->action == MultiTouchAction::Up) {
         it = contacts_.erase(it);
       } else {
@@ -91,6 +95,17 @@ class TouchTracker {
   }
 
  private:
+  uint32_t lowest_free_id() const {
+    for (uint32_t id = 0; id < kMaxMultiTouchPoints; ++id) {
+      const auto used = std::find_if(
+          contacts_.begin(), contacts_.end(),
+          [id](const Contact& contact) { return contact.id == id; });
+      if (used == contacts_.end())
+        return id;
+    }
+    return static_cast<uint32_t>(kMaxMultiTouchPoints);
+  }
+
   Contacts::iterator find(int64_t key) {
     return std::find_if(contacts_.begin(), contacts_.end(),
                         [key](const Contact& contact) {
