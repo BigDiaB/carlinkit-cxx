@@ -271,7 +271,6 @@ Environment overrides:
 | `CARLINKIT_POINTER_GAIN=4` | Free mouse cursor speed multiplier (default 2.5) |
 | `CARLINKIT_DRAG_GAIN=5` | Cursor speed while a button is held — swipes/flings (default 5.0) |
 | `CARLINKIT_TOUCH_HZ=90` | Touch report rate while dragging; coalesces the mouse stream to a touchscreen-like rate so CarPlay flings register (default 90) |
-| `CARLINKIT_MT_VARIANT=0` | Touchscreen wire format; default `0` sends batched multi-touch messages (`0x17`), other values select experimental compatibility formats |
 | `CARLINKIT_AUDIO_DEV=plughw:1,3` | ALSA playback device (default `default`) — see Audio setup |
 | `CARLINKIT_AUDIO_LATENCY_MS=120` | Playback buffer in ms; larger trades latency for fewer underrun clicks (default 120) |
 | `CARLINKIT_MIC_DEV=plughw:2,0` | ALSA capture device for Siri / calls (default `default`) |

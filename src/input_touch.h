@@ -23,13 +23,13 @@
 
 #include "input_rotary.h"
 #include "protocol.h"
-#include "touch_variants.h"
+#include "touch_tracker.h"
 
 namespace ck {
 
 class TouchMapper {
  public:
-  using SendFn = std::function<void(float x, float y, TouchAction action)>;
+  using MultiTouchFn = std::function<void(const std::vector<TouchPoint>&)>;
   using CmdFn = std::function<void(Command cmd)>;
 
   // rot_deg is the display rotation (0/90/180/270). The video rect
@@ -41,7 +41,6 @@ class TouchMapper {
               int vy,
               int vw,
               int vh,
-              SendFn send,
               int rot_deg = 0)
       : dw_(dw),
         dh_(dh),
@@ -49,21 +48,16 @@ class TouchMapper {
         vy_(vy),
         vw_(vw),
         vh_(vh),
-        send_(std::move(send)),
         rot_deg_(rot_deg),
         cx_(dw / 2.0),
-        cy_(dh / 2.0) {
-    out_.set_single_sender(send_);
-    out_.announce();
-  }
+        cy_(dh / 2.0) {}
 
   [[nodiscard]] bool quit() const { return quit_; }
   void set_command_sender(CmdFn fn) { send_cmd_ = std::move(fn); }
   // Log touch events (slot, mapped position, contact id) to stderr.
-  void set_touch_debug(bool on) { out_.set_debug(on); }
-  // Raw frame sender for the multi-touch variants (F7/F8 cycle them).
-  void set_frame_sender(TouchOutput::FrameFn fn) {
-    out_.set_frame_sender(std::move(fn));
+  void set_touch_debug(bool on) { touch_debug_ = on; }
+  void set_multitouch_sender(MultiTouchFn fn) {
+    send_multitouch_ = std::move(fn);
   }
 
   // Pointer speed multiplier applied to relative mouse motion (the bare
@@ -103,8 +97,6 @@ class TouchMapper {
 
   void handle(const drm::input::InputEvent& ev) {
     if (const auto* ke = std::get_if<drm::input::KeyboardEvent>(&ev)) {
-      if (out_.handle_key(ke->key, ke->pressed))
-        return;
       if (ke->pressed && (ke->key == KEY_ESC || ke->key == KEY_Q))
         quit_ = true;
       else
@@ -179,10 +171,10 @@ class TouchMapper {
     }
   }
 
-  void emit(TouchAction action, double ndx, double ndy) {
+  void emit(MultiTouchAction action, double ndx, double ndy) {
     float x = 0, y = 0;
     if (!to_video(ndx, ndy, x, y)) {
-      if (action != TouchAction::Up)
+      if (action != MultiTouchAction::Up)
         return;  // ignore presses/moves outside the video area
       x = last_x_;
       y = last_y_;  // release at the last in-bounds point
@@ -190,7 +182,18 @@ class TouchMapper {
       last_x_ = x;
       last_y_ = y;
     }
-    send_(x, y, action);
+    switch (action) {
+      case MultiTouchAction::Down:
+        touches_.down(kPointerTouchKey, x, y);
+        break;
+      case MultiTouchAction::Move:
+        touches_.move(kPointerTouchKey, x, y);
+        break;
+      case MultiTouchAction::Up:
+        touches_.up(kPointerTouchKey);
+        break;
+    }
+    flush_touch_frame();
   }
 
   void handle_touch(const drm::input::TouchEvent& te) {
@@ -202,22 +205,22 @@ class TouchMapper {
         float x = 0.f, y = 0.f;
         if (!to_video(te.x, te.y, x, y))
           return;  // finger landed outside the video: ignore this contact
-        out_.down(slot, x, y);
+        touches_.down(slot, x, y);
         break;
       }
       case T::Motion: {
-        if (!out_.has(slot))
+        if (!touches_.has(slot))
           return;
         float x = 0.f, y = 0.f;
         if (to_video(te.x, te.y, x, y))
-          out_.move(slot, x, y);
+          touches_.move(slot, x, y);
         break;
       }
       case T::Up:
-        out_.up(slot);
+        touches_.up(slot);
         break;
       case T::Cancel:
-        out_.cancel_all();
+        touches_.cancel_all();
         flush_touch_frame();  // lift everything right away
         break;
       case T::Frame:
@@ -226,7 +229,20 @@ class TouchMapper {
     }
   }
 
-  void flush_touch_frame() { out_.flush(); }
+  void flush_touch_frame() {
+    std::vector<TouchPoint> points;
+    if (!touches_.take_multi(points))
+      return;
+    if (touch_debug_) {
+      std::fprintf(stdout, "[touch] frame, %zu contact(s):", points.size());
+      for (const auto& point : points)
+        std::fprintf(stdout, " [id=%u act=%u %.3f,%.3f]", point.id,
+                     static_cast<unsigned>(point.action), point.x, point.y);
+      std::fprintf(stdout, "\n");
+    }
+    if (send_multitouch_)
+      send_multitouch_(points);
+  }
 
   void handle_pointer(const drm::input::PointerEvent& pe) {
     if (const auto* m = std::get_if<drm::input::PointerMotionEvent>(&pe)) {
@@ -249,7 +265,7 @@ class TouchMapper {
         const auto now = std::chrono::steady_clock::now();
         if (now - last_move_ >= touch_interval_) {
           last_move_ = now;
-          emit(TouchAction::Move, lx / dw_, ly / dh_);
+          emit(MultiTouchAction::Move, lx / dw_, ly / dh_);
         }
       }
     } else if (const auto* b =
@@ -259,13 +275,12 @@ class TouchMapper {
       down_ = b->pressed;
       if (b->pressed)  // let the first drag move send immediately
         last_move_ = std::chrono::steady_clock::time_point{};
-      emit(b->pressed ? TouchAction::Down : TouchAction::Up, cx_ / dw_,
+      emit(b->pressed ? MultiTouchAction::Down : MultiTouchAction::Up, cx_ / dw_,
            cy_ / dh_);
     }
   }
 
   int dw_, dh_, vx_, vy_, vw_, vh_;
-  SendFn send_;
   CmdFn send_cmd_;
   int rot_deg_ = 0;  // display rotation; un-rotates touches in to_video
   double gain_ = 2.5;
@@ -274,7 +289,9 @@ class TouchMapper {
   float last_x_ = 0.5F, last_y_ = 0.5F;
   bool down_ = false;  // input-thread only
   // Touchscreen contacts (input-thread only), independent of the mouse state.
-  TouchOutput out_;
+  TouchTracker touches_;
+  MultiTouchFn send_multitouch_;
+  bool touch_debug_ = false;
   // Drag-motion coalescing (input-thread only). ~90 Hz mimics a touchscreen.
   std::chrono::steady_clock::time_point last_move_{};
   std::chrono::microseconds touch_interval_{11111};

@@ -70,9 +70,6 @@ class Dongle {
 
   // Thread-safe async sends usable from any thread.
   bool send(std::vector<uint8_t> frame);
-  bool send_touch(float x, float y, TouchAction a) {
-    return send(ck::send_touch(x, y, a));
-  }
   bool send_command(Command c) { return send(ck::send_command(c)); }
 
   // True once a transfer hit LIBUSB_TRANSFER_NO_DEVICE (surprise removal). The

@@ -729,12 +729,12 @@ int main(int argc, char** argv) {
                       : rot == DRM_MODE_ROTATE_270 ? 270
                                                    : 0;
   ck::TouchMapper mapper(
-      int(W), int(H), fvx, fvy, fvw, fvh,
-      [&](float x, float y, ck::TouchAction a) { manager.send_touch(x, y, a); },
-      rot_deg);
+      int(W), int(H), fvx, fvy, fvw, fvh, rot_deg);
   mapper.set_command_sender([&](ck::Command c) { manager.send_command(c); });
-  mapper.set_frame_sender(
-      [&](std::vector<uint8_t> f) { manager.send(std::move(f)); });
+  mapper.set_multitouch_sender(
+      [&](const std::vector<ck::TouchPoint>& points) {
+        manager.send_multitouch(points);
+      });
   if (const char* g = std::getenv("CARLINKIT_POINTER_GAIN"); g != nullptr)
     mapper.set_pointer_gain(std::strtod(g, nullptr));
   if (const char* g = std::getenv("CARLINKIT_DRAG_GAIN"); g != nullptr)
