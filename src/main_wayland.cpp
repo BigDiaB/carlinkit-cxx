@@ -42,7 +42,7 @@
 #include "dongle_manager.h"
 #include "protocol.h"
 #include "input_rotary.h"
-#include "touch_variants.h"
+#include "touch_tracker.h"
 #include "software_decoder_source.h"
 #include "vaapi_decoder_source.h"
 #include "wayland_shm_sink.h"
@@ -223,7 +223,7 @@ class App {
   void ReportScanout(const wl::FeedbackSnapshot& snap);
   void RenderIfReady();
   void RequestFrameCallback();
-  void SendTouchNorm(double x, double y, ck::TouchAction a);
+  void SendTouchNorm(double x, double y, ck::MultiTouchAction a);
 
   wl::DisplayHandle display_;
   wl::CRegistry registry_;
@@ -250,7 +250,8 @@ class App {
 
   int32_t surf_w_ = 0, surf_h_ = 0;  // surface logical size (viewport dest)
   bool ptr_down_ = false;            // pointer-drag as touch
-  ck::TouchOutput touches_;
+  ck::TouchTracker touches_;
+  bool touch_debug_ = false;
   float last_nx_ = 0.5F, last_ny_ = 0.5F;  // last touch point (for a bare Up)
 
   uint32_t compositor_name_ = 0, compositor_ver_ = 0;
@@ -645,26 +646,38 @@ void App::OnFrameReady(uint32_t /*time_ms*/) {
   RenderIfReady();
 }
 
-void App::SendTouchNorm(double x, double y, ck::TouchAction a) {
+void App::SendTouchNorm(double x, double y, ck::MultiTouchAction a) {
   if (mgr_ == nullptr || surf_w_ <= 0 || surf_h_ <= 0)
     return;
   const double off_x = (width_ > surf_w_) ? (width_ - surf_w_) * 0.5 : 0.0;
   const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
   last_nx_ = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
   last_ny_ = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
-  mgr_->send_touch(last_nx_, last_ny_, a);
+  switch (a) {
+    case ck::MultiTouchAction::Down:
+      touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_);
+      break;
+    case ck::MultiTouchAction::Move:
+      touches_.move(ck::kPointerTouchKey, last_nx_, last_ny_);
+      break;
+    case ck::MultiTouchAction::Up:
+      touches_.up(ck::kPointerTouchKey);
+      break;
+  }
+  OnTouchFrame();
 }
 
 void App::OnPointerMotion(double x, double y) {
   if (ptr_down_)
-    SendTouchNorm(x, y, ck::TouchAction::Move);
+    SendTouchNorm(x, y, ck::MultiTouchAction::Move);
 }
 
 void App::OnPointerButton(double x, double y, uint32_t button, bool pressed) {
   if (button != BTN_LEFT)
     return;
   ptr_down_ = pressed;
-  SendTouchNorm(x, y, pressed ? ck::TouchAction::Down : ck::TouchAction::Up);
+  SendTouchNorm(x, y, pressed ? ck::MultiTouchAction::Down
+                              : ck::MultiTouchAction::Up);
 }
 
 void App::OnTouchDown(int32_t id, double x, double y) {
@@ -697,12 +710,20 @@ void App::OnTouchCancel() {
 }
 
 void App::OnTouchFrame() {
-  touches_.flush();
+  std::vector<ck::TouchPoint> points;
+  if (mgr_ == nullptr || !touches_.take_multi(points))
+    return;
+  if (touch_debug_) {
+    std::fprintf(stdout, "[touch] frame, %zu contact(s):", points.size());
+    for (const auto& point : points)
+      std::fprintf(stdout, " [id=%u act=%u %.3f,%.3f]", point.id,
+                   static_cast<unsigned>(point.action), point.x, point.y);
+    std::fprintf(stdout, "\n");
+  }
+  mgr_->send_multitouch(points);
 }
 
 void App::OnKey(uint32_t key, bool pressed) {
-  if (touches_.handle_key(key, pressed))  // F7/F8: cycle touch variants
-    return;
   if (mgr_ != nullptr) {
     ck::dispatch_rotary_key(
         key, pressed, [this](ck::Command c) { mgr_->send_command(c); });
@@ -862,15 +883,7 @@ int App::Run() {
   mgr = &manager;
   mgr_ = &manager;  // drives touch output from the input hooks
   if (const char* d = std::getenv("CARLINKIT_TOUCH_DEBUG"); d != nullptr)
-    touches_.set_debug(std::strcmp(d, "0") != 0);
-  touches_.set_single_sender([this](float x, float y, ck::TouchAction a) {
-    last_nx_ = x;
-    last_ny_ = y;
-    mgr_->send_touch(x, y, a);
-  });
-  touches_.set_frame_sender(
-      [this](std::vector<uint8_t> f) { mgr_->send(std::move(f)); });
-  touches_.announce();
+    touch_debug_ = std::strcmp(d, "0") != 0;
   std::fprintf(stderr, "waiting for dongle + phone (wifi+BT on, nearby)...\n");
   manager.start();
   std::fprintf(stderr, "carlinkit-wayland: presenting — Ctrl-C to quit\n");

@@ -20,7 +20,6 @@ enum class MessageType : uint32_t {
   Plugged = 0x02,
   Phase = 0x03,
   Unplugged = 0x04,
-  Touch = 0x05,
   VideoData = 0x06,
   AudioData = 0x07,
   Command = 0x08,
@@ -99,8 +98,6 @@ enum class PhoneType : uint32_t {
   AndroidAuto = 5,
   HiCar = 6,
 };
-
-enum class TouchAction : uint32_t { Down = 14, Move = 15, Up = 16 };
 
 // AudioData control sub-commands (1-byte payload after the 12-byte audio
 // header).
@@ -314,22 +311,6 @@ inline std::vector<uint8_t> send_audio(const int16_t* pcm, size_t samples) {
   const auto* b = reinterpret_cast<const uint8_t*>(pcm);
   p.insert(p.end(), b, b + samples * sizeof(int16_t));
   return frame(MessageType::AudioData, p);
-}
-
-// Single-touch. x,y are normalized [0,1]; encoded as fixed-point 0..10000.
-inline std::vector<uint8_t> send_touch(float x,
-                                       float y,
-                                       TouchAction action,
-                                       uint32_t flags = 0) {
-  auto clamp01 = [](float v) { return v < 0 ? 0.f : (v > 1 ? 1.f : v); };
-  const auto fx = static_cast<uint32_t>(clamp01(x) * 10000.f);
-  const auto fy = static_cast<uint32_t>(clamp01(y) * 10000.f);
-  std::vector<uint8_t> p;
-  put_u32(p, static_cast<uint32_t>(action));
-  put_u32(p, fx);
-  put_u32(p, fy);
-  put_u32(p, flags);  // flags (variant experiment: finger id)
-  return frame(MessageType::Touch, p);
 }
 
 enum class MultiTouchAction : uint32_t {

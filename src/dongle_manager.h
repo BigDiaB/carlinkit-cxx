@@ -42,9 +42,6 @@ class DongleManager {
 
   // Thread-safe sends; return false while disconnected.
   bool send(std::vector<uint8_t> frame);
-  bool send_touch(float x, float y, TouchAction a) {
-    return send(ck::send_touch(x, y, a));
-  }
   bool send_command(Command c) { return send(ck::send_command(c)); }
 
   void send_multitouch(const std::vector<TouchPoint>& pts) {

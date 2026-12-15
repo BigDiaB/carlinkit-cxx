@@ -1,26 +1,23 @@
 // SPDX-FileCopyrightText: 2026 Joel Winarske
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-// Tracks the active contacts of a touchscreen and reports the primary (first)
-// finger as single-touch (0x05). Further fingers are tracked so that they are
-// ignored cleanly until they lift, and a primary lift hands over to the next
-// new touch.
-//
-// Multi-touch encodings are being explored via TouchOutput (touch_variants.h);
-// the tracker only holds the contact state and hands out frames.
+// Tracks touchscreen contacts and hands out each pending multi-touch frame.
 #include <cstdint>
+#include <limits>
 #include <map>
-#include <optional>
 #include <vector>
 
 #include "protocol.h"
 
 namespace ck {
 
+inline constexpr int64_t kPointerTouchKey =
+    std::numeric_limits<int64_t>::min();
+
 class TouchTracker {
  public:
   // `key` identifies a contact on the input side (libinput slot / wl_touch id).
-  void down(int32_t key, float x, float y) {
+  void down(int64_t key, float x, float y) {
     auto it = contacts_.find(key);
     if (it != contacts_.end()) {  // duplicate Down: re-announce, keep the id
       it->second.x = x;
@@ -30,12 +27,10 @@ class TouchTracker {
       const uint32_t id = lowest_free_id();  // before inserting the new key
       contacts_.emplace(key, TouchPoint{x, y, MultiTouchAction::Down, id});
     }
-    if (!primary_)
-      primary_ = key;
     dirty_ = true;
   }
 
-  void move(int32_t key, float x, float y) {
+  void move(int64_t key, float x, float y) {
     auto it = contacts_.find(key);
     if (it == contacts_.end())
       return;
@@ -46,7 +41,7 @@ class TouchTracker {
     dirty_ = true;
   }
 
-  void up(int32_t key) {
+  void up(int64_t key) {
     auto it = contacts_.find(key);
     if (it == contacts_.end())
       return;
@@ -62,7 +57,7 @@ class TouchTracker {
       dirty_ = true;
   }
 
-  [[nodiscard]] bool has(int32_t key) const {
+  [[nodiscard]] bool has(int64_t key) const {
     return contacts_.find(key) != contacts_.end();
   }
   [[nodiscard]] bool empty() const { return contacts_.empty(); }
@@ -83,47 +78,7 @@ class TouchTracker {
         ++it;
       }
     }
-    if (contacts_.empty())
-      primary_.reset();
     return true;
-  }
-
-  // Single-touch (0x05): only the primary (first) contact is reported; any
-  // further fingers are tracked but ignored until they lift. (Multi-touch is
-  // not implemented yet, see README.)
-  bool take_single(float& x, float& y, TouchAction& action) {
-    if (!dirty_ || contacts_.empty())
-      return false;
-    dirty_ = false;
-    bool have = false;
-    for (auto it = contacts_.begin(); it != contacts_.end();) {
-      const bool is_primary = primary_ && it->first == *primary_;
-      if (is_primary) {
-        x = it->second.x;
-        y = it->second.y;
-        switch (it->second.action) {
-          case MultiTouchAction::Down:
-            action = TouchAction::Down;
-            break;
-          case MultiTouchAction::Move:
-            action = TouchAction::Move;
-            break;
-          case MultiTouchAction::Up:
-            action = TouchAction::Up;
-            break;
-        }
-        have = true;
-      }
-      if (it->second.action == MultiTouchAction::Up) {
-        if (is_primary)
-          primary_.reset();
-        it = contacts_.erase(it);
-      } else {
-        it->second.action = MultiTouchAction::Move;
-        ++it;
-      }
-    }
-    return have;
   }
 
  private:
@@ -141,8 +96,7 @@ class TouchTracker {
     }
   }
 
-  std::map<int32_t, TouchPoint> contacts_;
-  std::optional<int32_t> primary_;
+  std::map<int64_t, TouchPoint> contacts_;
   bool dirty_ = false;
 };
 
