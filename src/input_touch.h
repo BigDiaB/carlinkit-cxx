@@ -184,7 +184,8 @@ class TouchMapper {
     }
     switch (action) {
       case MultiTouchAction::Down:
-        touches_.down(kPointerTouchKey, x, y);
+        if (!touches_.down(kPointerTouchKey, x, y) && touch_debug_)
+          std::fprintf(stderr, "[touch] pointer ignored: five contacts active\n");
         break;
       case MultiTouchAction::Move:
         touches_.move(kPointerTouchKey, x, y);
@@ -205,7 +206,9 @@ class TouchMapper {
         float x = 0.f, y = 0.f;
         if (!to_video(te.x, te.y, x, y))
           return;  // finger landed outside the video: ignore this contact
-        touches_.down(slot, x, y);
+        if (!touches_.down(slot, x, y) && touch_debug_)
+          std::fprintf(stderr, "[touch] contact %d ignored: five contacts active\n",
+                       slot);
         break;
       }
       case T::Motion: {

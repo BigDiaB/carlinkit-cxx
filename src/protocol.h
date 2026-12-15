@@ -323,8 +323,11 @@ struct TouchPoint {
   float x;
   float y;
   MultiTouchAction action;
+  // Stable finger index (0-4) for the lifetime of this contact.
   uint32_t id;
 };
+
+inline constexpr size_t kMaxMultiTouchPoints = 5;
 
 inline void put_f32(std::vector<uint8_t>& b, float v) {
   uint32_t u = 0;
