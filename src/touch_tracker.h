@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Joel Winarske
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-// Tracks touchscreen contacts and creates AutoKit-compatible multi-touch
-// events: Down for the first contact, Up for the last, Move for pointer changes.
+// Tracks contacts and builds complete multi-touch snapshots for each input
+// frame, including a final Up record before a contact is removed.
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -21,60 +21,59 @@ class TouchTracker {
     uint32_t id;
     float x;
     float y;
+    MultiTouchAction action;
   };
 
   using Contacts = std::vector<Contact>;
 
  public:
   // `key` identifies a contact on the input side (libinput slot / wl_touch id).
-  bool down(int64_t key, float x, float y, TouchPoint& event) {
+  bool down(int64_t key, float x, float y) {
     auto it = find(key);
-    MultiTouchAction action = MultiTouchAction::Move;
     if (it != contacts_.end()) {  // duplicate Down: update in place
       it->x = x;
       it->y = y;
     } else {
       if (contacts_.size() >= kMaxMultiTouchPoints)
         return false;
-      if (contacts_.empty())
-        action = MultiTouchAction::Down;
-      contacts_.push_back(Contact{key, lowest_free_id(), x, y});
+      contacts_.push_back(
+          Contact{key, lowest_free_id(), x, y, MultiTouchAction::Down});
       it = contacts_.end() - 1;
     }
-    event = TouchPoint{it->x, it->y, action, it->id};
+    dirty_ = true;
     return true;
   }
 
   void move(int64_t key, float x, float y) {
     auto it = find(key);
-    if (it == contacts_.end())
+    if (it == contacts_.end() || it->action == MultiTouchAction::Up)
       return;
     it->x = x;
     it->y = y;
+    if (it->action != MultiTouchAction::Down)
+      it->action = MultiTouchAction::Move;
     dirty_ = true;
   }
 
-  bool up(int64_t key, TouchPoint& event) {
+  bool up(int64_t key) {
     auto it = find(key);
-    if (it == contacts_.end())
+    if (it == contacts_.end() || it->action == MultiTouchAction::Up)
       return false;
-    const MultiTouchAction action = contacts_.size() == 1
-                                        ? MultiTouchAction::Up
-                                        : MultiTouchAction::Move;
-    event = TouchPoint{it->x, it->y, action, it->id};
-    contacts_.erase(it);
+    for (auto current = contacts_.begin(); current != contacts_.end();
+         ++current) {
+      if (current != it && current->action != MultiTouchAction::Up)
+        current->action = MultiTouchAction::Move;
+    }
+    it->action = MultiTouchAction::Up;
+    dirty_ = true;
     return true;
   }
 
   // Touch cancelled by the compositor / libinput: lift every contact.
-  void cancel_all(std::vector<TouchPoint>& events) {
-    events.clear();
-    events.reserve(contacts_.size());
-    for (const auto& contact : contacts_)
-      events.push_back(
-          TouchPoint{contact.x, contact.y, MultiTouchAction::Up, contact.id});
-    contacts_.clear();
-    dirty_ = false;
+  void cancel_all() {
+    for (auto& contact : contacts_)
+      contact.action = MultiTouchAction::Up;
+    dirty_ = !contacts_.empty();
   }
 
   [[nodiscard]] bool has(int64_t key) const {
@@ -82,7 +81,7 @@ class TouchTracker {
   }
   [[nodiscard]] bool empty() const { return contacts_.empty(); }
 
-  // A move frame carries the current positions of every active contact.
+  // Every changed frame carries all active contacts plus any pending Up records.
   bool take_multi(std::vector<TouchPoint>& out) {
     if (!dirty_ || contacts_.empty())
       return false;
@@ -90,7 +89,15 @@ class TouchTracker {
     out.clear();
     for (const auto& contact : contacts_)
       out.push_back(
-          TouchPoint{contact.x, contact.y, MultiTouchAction::Move, contact.id});
+          TouchPoint{contact.x, contact.y, contact.action, contact.id});
+    contacts_.erase(
+        std::remove_if(contacts_.begin(), contacts_.end(),
+                       [](const Contact& contact) {
+                         return contact.action == MultiTouchAction::Up;
+                       }),
+        contacts_.end());
+    for (auto& contact : contacts_)
+      contact.action = MultiTouchAction::Move;
     return true;
   }
 

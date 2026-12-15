@@ -243,8 +243,10 @@ your display manager first if needed: `sudo systemctl stop gdm`).
   (forcing a non-native mode makes the monitor rescale and distort).
 - **Audio** plays through ALSA (`"default"` → PipeWire when present); mic is
   captured on Siri/phone-call.
-- **Touch / mouse** drive the CarPlay UI; touchscreen contacts use the
-  multi-touch protocol by default, and a HW cursor follows the mouse.
+- **Touch / mouse** drive the CarPlay UI; touchscreen contacts use `0x17`
+  multi-touch snapshots by default. Each changed input frame carries all active
+  contacts, with a lifted contact included once as `Up`; a HW cursor follows the
+  mouse.
 - **Hotplug**: the dongle is auto-(re)connected; surprise removal is survived
   (the last frame stays on screen until video resumes).
 

@@ -314,9 +314,9 @@ inline std::vector<uint8_t> send_audio(const int16_t* pcm, size_t samples) {
 }
 
 enum class MultiTouchAction : uint32_t {
-  Up = 0,
-  Down = 1,
-  Move = 2,
+  Down = 0,
+  Move = 1,
+  Up = 2,
 };
 
 struct TouchPoint {
