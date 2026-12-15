@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Joel Winarske
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-// Tracks touchscreen contacts and hands out each pending multi-touch frame.
+// Tracks touchscreen contacts and creates AutoKit-compatible multi-touch
+// events: Down for the first contact, Up for the last, Move for pointer changes.
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -28,16 +29,19 @@ class TouchTracker {
   // `key` identifies a contact on the input side (libinput slot / wl_touch id).
   bool down(int64_t key, float x, float y, TouchPoint& event) {
     auto it = find(key);
-    if (it != contacts_.end()) {  // duplicate Down: re-announce in place
+    MultiTouchAction action = MultiTouchAction::Move;
+    if (it != contacts_.end()) {  // duplicate Down: update in place
       it->x = x;
       it->y = y;
     } else {
       if (contacts_.size() >= kMaxMultiTouchPoints)
         return false;
+      if (contacts_.empty())
+        action = MultiTouchAction::Down;
       contacts_.push_back(Contact{key, lowest_free_id(), x, y});
       it = contacts_.end() - 1;
     }
-    event = TouchPoint{it->x, it->y, MultiTouchAction::Down, it->id};
+    event = TouchPoint{it->x, it->y, action, it->id};
     return true;
   }
 
@@ -54,7 +58,10 @@ class TouchTracker {
     auto it = find(key);
     if (it == contacts_.end())
       return false;
-    event = TouchPoint{it->x, it->y, MultiTouchAction::Up, it->id};
+    const MultiTouchAction action = contacts_.size() == 1
+                                        ? MultiTouchAction::Up
+                                        : MultiTouchAction::Move;
+    event = TouchPoint{it->x, it->y, action, it->id};
     contacts_.erase(it);
     return true;
   }
