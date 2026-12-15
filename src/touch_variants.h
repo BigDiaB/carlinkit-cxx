@@ -1,17 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Joel Winarske
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
-// Touchscreen output with switchable wire variants, to find out which
-// multi-touch encoding the dongle accepts. Cycle at runtime:
-//   F8 = next variant, F7 = previous variant (logged to stdout).
-// Start variant: CARLINKIT_MT_VARIANT=<n>. Variant 0 = plain single-touch.
+// Touchscreen output with the protocol's 0x17 multi-touch encoding as the
+// default. Alternate wire variants remain available for hardware testing;
+// cycle at runtime with P (next) / O (previous), or set
+// CARLINKIT_MT_VARIANT=<n> at startup.
 //
-// Variants (transport x action codes x id base):
-//   0          single-touch 0x05, first finger only (known good)
-//   1..12      0x17 float frames: {batch, per-contact} x
-//              {codes up0/down1/move2, secondary 5/6, codes 14/15/16} x
-//              {id base 0, 1}
-//   13..14     0x05 per contact, finger id in the flags field, id base 0 / 1
+// Variant 0 matches node-CarPlay: one 0x17 frame containing each contact as
+// {float x, float y, u32 action, u32 id}; actions are up0/down1/move2.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -68,13 +64,15 @@ inline std::vector<TouchVariant> make_touch_variants() {
   using T = TouchVariant::Transport;
   using C = TouchVariant::Codes;
   std::vector<TouchVariant> v;
-  v.push_back({T::Single05, C::Normal, 0});
+  v.push_back({T::Batch17, C::Normal, 0});
   for (T t : {T::Batch17, T::Split17})
     for (C c : {C::Normal, C::Pointer56, C::Touch141516})
       for (uint32_t base : {0u, 1u})
-        v.push_back({t, c, base});
+        if (!(t == T::Batch17 && c == C::Normal && base == 0))
+          v.push_back({t, c, base});
   for (uint32_t base : {0u, 1u})
     v.push_back({T::PerContact05Flags, C::Normal, base});
+  v.push_back({T::Single05, C::Normal, 0});
   return v;
 }
 
