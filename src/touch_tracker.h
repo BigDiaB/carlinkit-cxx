@@ -20,26 +20,24 @@ class TouchTracker {
     uint32_t id;
     float x;
     float y;
-    MultiTouchAction action;
   };
 
   using Contacts = std::vector<Contact>;
 
  public:
   // `key` identifies a contact on the input side (libinput slot / wl_touch id).
-  bool down(int64_t key, float x, float y) {
+  bool down(int64_t key, float x, float y, TouchPoint& event) {
     auto it = find(key);
     if (it != contacts_.end()) {  // duplicate Down: re-announce in place
       it->x = x;
       it->y = y;
-      it->action = MultiTouchAction::Down;
     } else {
       if (contacts_.size() >= kMaxMultiTouchPoints)
         return false;
-      contacts_.push_back(
-          Contact{key, lowest_free_id(), x, y, MultiTouchAction::Down});
+      contacts_.push_back(Contact{key, lowest_free_id(), x, y});
+      it = contacts_.end() - 1;
     }
-    dirty_ = true;
+    event = TouchPoint{it->x, it->y, MultiTouchAction::Down, it->id};
     return true;
   }
 
@@ -49,25 +47,27 @@ class TouchTracker {
       return;
     it->x = x;
     it->y = y;
-    if (it->action != MultiTouchAction::Down)  // keep unsent Down
-      it->action = MultiTouchAction::Move;
     dirty_ = true;
   }
 
-  void up(int64_t key) {
+  bool up(int64_t key, TouchPoint& event) {
     auto it = find(key);
     if (it == contacts_.end())
-      return;
-    it->action = MultiTouchAction::Up;
-    dirty_ = true;
+      return false;
+    event = TouchPoint{it->x, it->y, MultiTouchAction::Up, it->id};
+    contacts_.erase(it);
+    return true;
   }
 
   // Touch cancelled by the compositor / libinput: lift every contact.
-  void cancel_all() {
-    for (auto& contact : contacts_)
-      contact.action = MultiTouchAction::Up;
-    if (!contacts_.empty())
-      dirty_ = true;
+  void cancel_all(std::vector<TouchPoint>& events) {
+    events.clear();
+    events.reserve(contacts_.size());
+    for (const auto& contact : contacts_)
+      events.push_back(
+          TouchPoint{contact.x, contact.y, MultiTouchAction::Up, contact.id});
+    contacts_.clear();
+    dirty_ = false;
   }
 
   [[nodiscard]] bool has(int64_t key) const {
@@ -75,22 +75,15 @@ class TouchTracker {
   }
   [[nodiscard]] bool empty() const { return contacts_.empty(); }
 
-  // Multi-touch frame: ALL contacts with their pending action; lifted ones
-  // are removed afterwards, the others become Move.
+  // A move frame carries the current positions of every active contact.
   bool take_multi(std::vector<TouchPoint>& out) {
     if (!dirty_ || contacts_.empty())
       return false;
     dirty_ = false;
     out.clear();
-    for (auto it = contacts_.begin(); it != contacts_.end();) {
-      out.push_back(TouchPoint{it->x, it->y, it->action, it->id});
-      if (it->action == MultiTouchAction::Up) {
-        it = contacts_.erase(it);
-      } else {
-        it->action = MultiTouchAction::Move;
-        ++it;
-      }
-    }
+    for (const auto& contact : contacts_)
+      out.push_back(
+          TouchPoint{contact.x, contact.y, MultiTouchAction::Move, contact.id});
     return true;
   }
 
