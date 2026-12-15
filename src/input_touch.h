@@ -184,14 +184,12 @@ class TouchMapper {
     }
     switch (action) {
       case MultiTouchAction::Down: {
-        TouchPoint point{};
-        if (!touches_.down(kPointerTouchKey, x, y, point)) {
+        if (!touches_.down(kPointerTouchKey, x, y)) {
           if (touch_debug_)
             std::fprintf(stderr,
                          "[touch] pointer ignored: five contacts active\n");
-        } else {
-          send_touch_points({point});
         }
+        flush_touch_frame();
         break;
       }
       case MultiTouchAction::Move:
@@ -199,9 +197,8 @@ class TouchMapper {
         flush_touch_frame();
         break;
       case MultiTouchAction::Up: {
-        TouchPoint point{};
-        if (touches_.up(kPointerTouchKey, point))
-          send_touch_points({point});
+        touches_.up(kPointerTouchKey);
+        flush_touch_frame();
         break;
       }
     }
@@ -216,14 +213,11 @@ class TouchMapper {
         float x = 0.f, y = 0.f;
         if (!to_video(te.x, te.y, x, y))
           return;  // finger landed outside the video: ignore this contact
-        TouchPoint point{};
-        if (!touches_.down(slot, x, y, point)) {
+        if (!touches_.down(slot, x, y)) {
           if (touch_debug_)
             std::fprintf(
                 stderr, "[touch] contact %d ignored: five contacts active\n",
                 slot);
-        } else {
-          send_touch_points({point});
         }
         break;
       }
@@ -236,16 +230,12 @@ class TouchMapper {
         break;
       }
       case T::Up: {
-        TouchPoint point{};
-        if (touches_.up(slot, point))
-          send_touch_points({point});
+        touches_.up(slot);
         break;
       }
       case T::Cancel: {
-        std::vector<TouchPoint> points;
-        touches_.cancel_all(points);
-        for (const auto& point : points)
-          send_touch_points({point});
+        touches_.cancel_all();
+        flush_touch_frame();
         break;
       }
       case T::Frame:

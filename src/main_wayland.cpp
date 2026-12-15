@@ -656,14 +656,12 @@ void App::SendTouchNorm(double x, double y, ck::MultiTouchAction a) {
   last_ny_ = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
   switch (a) {
     case ck::MultiTouchAction::Down: {
-      ck::TouchPoint point{};
-      if (!touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_, point)) {
+      if (!touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_)) {
         if (touch_debug_)
           std::fprintf(stderr,
                        "[touch] pointer ignored: five contacts active\n");
-      } else {
-        SendTouchPoints({point});
       }
+      OnTouchFrame();
       break;
     }
     case ck::MultiTouchAction::Move:
@@ -671,9 +669,8 @@ void App::SendTouchNorm(double x, double y, ck::MultiTouchAction a) {
       OnTouchFrame();
       break;
     case ck::MultiTouchAction::Up: {
-      ck::TouchPoint point{};
-      if (touches_.up(ck::kPointerTouchKey, point))
-        SendTouchPoints({point});
+      touches_.up(ck::kPointerTouchKey);
+      OnTouchFrame();
       break;
     }
   }
@@ -699,13 +696,10 @@ void App::OnTouchDown(int32_t id, double x, double y) {
   const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
   const float nx = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
   const float ny = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
-  ck::TouchPoint point{};
-  if (!touches_.down(id, nx, ny, point)) {
+  if (!touches_.down(id, nx, ny)) {
     if (touch_debug_)
       std::fprintf(stderr, "[touch] contact %d ignored: five contacts active\n",
                    id);
-  } else {
-    SendTouchPoints({point});
   }
 }
 
@@ -720,16 +714,12 @@ void App::OnTouchMotion(int32_t id, double x, double y) {
 }
 
 void App::OnTouchUp(int32_t id) {
-  ck::TouchPoint point{};
-  if (touches_.up(id, point))
-    SendTouchPoints({point});
+  touches_.up(id);
 }
 
 void App::OnTouchCancel() {
-  std::vector<ck::TouchPoint> points;
-  touches_.cancel_all(points);
-  for (const auto& point : points)
-    SendTouchPoints({point});
+  touches_.cancel_all();
+  OnTouchFrame();
 }
 
 void App::OnTouchFrame() {
