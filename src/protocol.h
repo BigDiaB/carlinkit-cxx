@@ -20,6 +20,7 @@ enum class MessageType : uint32_t {
   Plugged = 0x02,
   Phase = 0x03,
   Unplugged = 0x04,
+  Touch = 0x05,
   VideoData = 0x06,
   AudioData = 0x07,
   Command = 0x08,
@@ -333,6 +334,35 @@ inline void put_f32(std::vector<uint8_t>& b, float v) {
   uint32_t u = 0;
   std::memcpy(&u, &v, 4);
   put_u32(b, u);
+}
+
+enum class SingleTouchAction : uint32_t {
+  Down,
+  Move,
+  Up,
+};
+
+struct SingleTouchPoint {
+  float x;
+  float y;
+  SingleTouchAction action;
+};
+
+inline std::vector<uint8_t> send_single_touch(const SingleTouchPoint& point) {
+  const auto clamp01 = [](float v) {
+    return v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+  };
+  const uint32_t action =
+      point.action == SingleTouchAction::Down
+          ? 14
+          : point.action == SingleTouchAction::Up ? 16 : 15;
+  std::vector<uint8_t> p;
+  p.reserve(16);
+  put_u32(p, action);
+  put_u32(p, static_cast<uint32_t>(clamp01(point.x) * 10000.f));
+  put_u32(p, static_cast<uint32_t>(clamp01(point.y) * 10000.f));
+  put_u32(p, 0);
+  return frame(MessageType::Touch, p);
 }
 
 inline std::vector<uint8_t> send_multitouch(

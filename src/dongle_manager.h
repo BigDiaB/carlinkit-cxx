@@ -44,6 +44,10 @@ class DongleManager {
   bool send(std::vector<uint8_t> frame);
   bool send_command(Command c) { return send(ck::send_command(c)); }
 
+  void send_single_touch(const SingleTouchPoint& point) {
+    send(ck::send_single_touch(point));
+  }
+
   void send_multitouch(const std::vector<TouchPoint>& pts) {
     send(ck::send_multitouch(pts));
   }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <vector>
 
 #include "protocol.h"
@@ -14,6 +15,103 @@ namespace ck {
 
 inline constexpr int64_t kPointerTouchKey =
     std::numeric_limits<int64_t>::min();
+
+class SingleTouchTracker {
+  struct Contact {
+    int64_t key;
+    float x;
+    float y;
+  };
+
+ public:
+  bool down(int64_t key, float x, float y, SingleTouchPoint& event) {
+    auto it = find(key);
+    if (it != contacts_.end())
+      return false;
+    const bool is_primary = contacts_.empty() && !primary_.has_value();
+    contacts_.push_back(Contact{key, x, y});
+    if (!is_primary)
+      return false;
+    primary_ = key;
+    event = SingleTouchPoint{x, y, SingleTouchAction::Down};
+    return true;
+  }
+
+  bool move(int64_t key, float x, float y) {
+    auto it = find(key);
+    if (it == contacts_.end())
+      return false;
+    it->x = x;
+    it->y = y;
+    if (primary_ != key)
+      return false;
+    dirty_ = true;
+    return true;
+  }
+
+  bool up(int64_t key, SingleTouchPoint& event) {
+    auto it = find(key);
+    if (it == contacts_.end())
+      return false;
+    const bool is_primary = primary_ == key;
+    if (is_primary) {
+      event = SingleTouchPoint{it->x, it->y, SingleTouchAction::Up};
+      primary_.reset();
+      dirty_ = false;
+    }
+    contacts_.erase(it);
+    return is_primary;
+  }
+
+  bool cancel_all(SingleTouchPoint& event) {
+    bool sent_up = false;
+    if (primary_) {
+      auto it = find(*primary_);
+      if (it != contacts_.end()) {
+        event = SingleTouchPoint{it->x, it->y, SingleTouchAction::Up};
+        sent_up = true;
+      }
+    }
+    contacts_.clear();
+    primary_.reset();
+    dirty_ = false;
+    return sent_up;
+  }
+
+  bool take_move(SingleTouchPoint& event) {
+    if (!dirty_ || !primary_)
+      return false;
+    auto it = find(*primary_);
+    dirty_ = false;
+    if (it == contacts_.end())
+      return false;
+    event = SingleTouchPoint{it->x, it->y, SingleTouchAction::Move};
+    return true;
+  }
+
+  [[nodiscard]] bool has(int64_t key) const {
+    return find(key) != contacts_.end();
+  }
+
+ private:
+  std::vector<Contact>::iterator find(int64_t key) {
+    return std::find_if(contacts_.begin(), contacts_.end(),
+                        [key](const Contact& contact) {
+                          return contact.key == key;
+                        });
+  }
+
+  std::vector<Contact>::const_iterator find(int64_t key) const {
+    return std::find_if(contacts_.begin(), contacts_.end(),
+                        [key](const Contact& contact) {
+                          return contact.key == key;
+                        });
+  }
+
+  std::vector<Contact> contacts_;
+  std::optional<int64_t> primary_;
+  bool dirty_ = false;
+};
 
 class TouchTracker {
   struct Contact {
