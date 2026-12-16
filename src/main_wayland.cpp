@@ -225,6 +225,7 @@ class App {
   void RequestFrameCallback();
   void SendTouchNorm(double x, double y, ck::MultiTouchAction a);
   void SendTouchPoints(const std::vector<ck::TouchPoint>& points);
+  void SendSingleTouch(const ck::SingleTouchPoint& point);
 
   wl::DisplayHandle display_;
   wl::CRegistry registry_;
@@ -252,6 +253,8 @@ class App {
   int32_t surf_w_ = 0, surf_h_ = 0;  // surface logical size (viewport dest)
   bool ptr_down_ = false;            // pointer-drag as touch
   ck::TouchTracker touches_;
+  ck::SingleTouchTracker single_touches_;
+  bool multitouch_enabled_ = false;
   bool touch_debug_ = false;
   float last_nx_ = 0.5F, last_ny_ = 0.5F;  // last touch point (for a bare Up)
 
@@ -654,6 +657,26 @@ void App::SendTouchNorm(double x, double y, ck::MultiTouchAction a) {
   const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
   last_nx_ = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
   last_ny_ = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
+  if (!multitouch_enabled_) {
+    ck::SingleTouchPoint point{};
+    bool send = false;
+    switch (a) {
+      case ck::MultiTouchAction::Down:
+        send = single_touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_,
+                                    point);
+        break;
+      case ck::MultiTouchAction::Move:
+        single_touches_.move(ck::kPointerTouchKey, last_nx_, last_ny_);
+        send = single_touches_.take_move(point);
+        break;
+      case ck::MultiTouchAction::Up:
+        send = single_touches_.up(ck::kPointerTouchKey, point);
+        break;
+    }
+    if (send)
+      SendSingleTouch(point);
+    return;
+  }
   switch (a) {
     case ck::MultiTouchAction::Down: {
       if (!touches_.down(ck::kPointerTouchKey, last_nx_, last_ny_)) {
@@ -696,6 +719,12 @@ void App::OnTouchDown(int32_t id, double x, double y) {
   const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
   const float nx = static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0));
   const float ny = static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0));
+  if (!multitouch_enabled_) {
+    ck::SingleTouchPoint point{};
+    if (single_touches_.down(id, nx, ny, point))
+      SendSingleTouch(point);
+    return;
+  }
   if (!touches_.down(id, nx, ny)) {
     if (touch_debug_)
       std::fprintf(stderr, "[touch] contact %d ignored: five contacts active\n",
@@ -708,24 +737,57 @@ void App::OnTouchMotion(int32_t id, double x, double y) {
     return;
   const double off_x = (width_ > surf_w_) ? (width_ - surf_w_) * 0.5 : 0.0;
   const double off_y = (height_ > surf_h_) ? (height_ - surf_h_) * 0.5 : 0.0;
+  if (!multitouch_enabled_) {
+    single_touches_.move(
+        id, static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0)),
+        static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0)));
+    return;
+  }
   touches_.move(id,
                 static_cast<float>(std::clamp((x - off_x) / surf_w_, 0.0, 1.0)),
                 static_cast<float>(std::clamp((y - off_y) / surf_h_, 0.0, 1.0)));
 }
 
 void App::OnTouchUp(int32_t id) {
+  if (!multitouch_enabled_) {
+    ck::SingleTouchPoint point{};
+    if (single_touches_.up(id, point))
+      SendSingleTouch(point);
+    return;
+  }
   touches_.up(id);
 }
 
 void App::OnTouchCancel() {
+  if (!multitouch_enabled_) {
+    ck::SingleTouchPoint point{};
+    if (single_touches_.cancel_all(point))
+      SendSingleTouch(point);
+    return;
+  }
   touches_.cancel_all();
   OnTouchFrame();
 }
 
 void App::OnTouchFrame() {
+  if (!multitouch_enabled_) {
+    ck::SingleTouchPoint point{};
+    if (single_touches_.take_move(point))
+      SendSingleTouch(point);
+    return;
+  }
   std::vector<ck::TouchPoint> points;
   if (touches_.take_multi(points))
     SendTouchPoints(points);
+}
+
+void App::SendSingleTouch(const ck::SingleTouchPoint& point) {
+  if (mgr_ == nullptr)
+    return;
+  if (touch_debug_)
+    std::fprintf(stdout, "[touch] single action=%u %.3f,%.3f\n",
+                 static_cast<unsigned>(point.action), point.x, point.y);
+  mgr_->send_single_touch(point);
 }
 
 void App::SendTouchPoints(const std::vector<ck::TouchPoint>& points) {
@@ -900,6 +962,8 @@ int App::Run() {
   ck::DongleManager manager(cfg, sink);
   mgr = &manager;
   mgr_ = &manager;  // drives touch output from the input hooks
+  if (const char* m = std::getenv("CARLINKIT_MULTITOUCH"); m != nullptr)
+    multitouch_enabled_ = std::strcmp(m, "1") == 0;
   if (const char* d = std::getenv("CARLINKIT_TOUCH_DEBUG"); d != nullptr)
     touch_debug_ = std::strcmp(d, "0") != 0;
   std::fprintf(stderr, "waiting for dongle + phone (wifi+BT on, nearby)...\n");

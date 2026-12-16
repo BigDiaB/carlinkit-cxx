@@ -731,10 +731,16 @@ int main(int argc, char** argv) {
   ck::TouchMapper mapper(
       int(W), int(H), fvx, fvy, fvw, fvh, rot_deg);
   mapper.set_command_sender([&](ck::Command c) { manager.send_command(c); });
+  mapper.set_single_touch_sender(
+      [&](const ck::SingleTouchPoint& point) {
+        manager.send_single_touch(point);
+      });
   mapper.set_multitouch_sender(
       [&](const std::vector<ck::TouchPoint>& points) {
         manager.send_multitouch(points);
       });
+  if (const char* m = std::getenv("CARLINKIT_MULTITOUCH"); m != nullptr)
+    mapper.set_multitouch_enabled(std::strcmp(m, "1") == 0);
   if (const char* g = std::getenv("CARLINKIT_POINTER_GAIN"); g != nullptr)
     mapper.set_pointer_gain(std::strtod(g, nullptr));
   if (const char* g = std::getenv("CARLINKIT_DRAG_GAIN"); g != nullptr)

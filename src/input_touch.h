@@ -29,6 +29,7 @@ namespace ck {
 
 class TouchMapper {
  public:
+  using SingleTouchFn = std::function<void(const SingleTouchPoint&)>;
   using MultiTouchFn = std::function<void(const std::vector<TouchPoint>&)>;
   using CmdFn = std::function<void(Command cmd)>;
 
@@ -54,6 +55,10 @@ class TouchMapper {
 
   [[nodiscard]] bool quit() const { return quit_; }
   void set_command_sender(CmdFn fn) { send_cmd_ = std::move(fn); }
+  void set_single_touch_sender(SingleTouchFn fn) {
+    send_single_touch_ = std::move(fn);
+  }
+  void set_multitouch_enabled(bool enabled) { multitouch_enabled_ = enabled; }
   // Log touch events (slot, mapped position, contact id) to stderr.
   void set_touch_debug(bool on) { touch_debug_ = on; }
   void set_multitouch_sender(MultiTouchFn fn) {
@@ -182,6 +187,25 @@ class TouchMapper {
       last_x_ = x;
       last_y_ = y;
     }
+    if (!multitouch_enabled_) {
+      SingleTouchPoint point{};
+      bool send = false;
+      switch (action) {
+        case MultiTouchAction::Down:
+          send = single_touches_.down(kPointerTouchKey, x, y, point);
+          break;
+        case MultiTouchAction::Move:
+          single_touches_.move(kPointerTouchKey, x, y);
+          send = single_touches_.take_move(point);
+          break;
+        case MultiTouchAction::Up:
+          send = single_touches_.up(kPointerTouchKey, point);
+          break;
+      }
+      if (send)
+        send_single_touch_point(point);
+      return;
+    }
     switch (action) {
       case MultiTouchAction::Down: {
         if (!touches_.down(kPointerTouchKey, x, y)) {
@@ -213,6 +237,12 @@ class TouchMapper {
         float x = 0.f, y = 0.f;
         if (!to_video(te.x, te.y, x, y))
           return;  // finger landed outside the video: ignore this contact
+        if (!multitouch_enabled_) {
+          SingleTouchPoint point{};
+          if (single_touches_.down(slot, x, y, point))
+            send_single_touch_point(point);
+          break;
+        }
         if (!touches_.down(slot, x, y)) {
           if (touch_debug_)
             std::fprintf(
@@ -222,6 +252,14 @@ class TouchMapper {
         break;
       }
       case T::Motion: {
+        if (!multitouch_enabled_) {
+          if (!single_touches_.has(slot))
+            return;
+          float x = 0.f, y = 0.f;
+          if (to_video(te.x, te.y, x, y))
+            single_touches_.move(slot, x, y);
+          break;
+        }
         if (!touches_.has(slot))
           return;
         float x = 0.f, y = 0.f;
@@ -230,16 +268,31 @@ class TouchMapper {
         break;
       }
       case T::Up: {
+        if (!multitouch_enabled_) {
+          SingleTouchPoint point{};
+          if (single_touches_.up(slot, point))
+            send_single_touch_point(point);
+          break;
+        }
         touches_.up(slot);
         break;
       }
       case T::Cancel: {
+        if (!multitouch_enabled_) {
+          SingleTouchPoint point{};
+          if (single_touches_.cancel_all(point))
+            send_single_touch_point(point);
+          break;
+        }
         touches_.cancel_all();
         flush_touch_frame();
         break;
       }
       case T::Frame:
-        flush_touch_frame();
+        if (multitouch_enabled_)
+          flush_touch_frame();
+        else
+          flush_single_touch_frame();
         break;
     }
   }
@@ -249,6 +302,20 @@ class TouchMapper {
     if (!touches_.take_multi(points))
       return;
     send_touch_points(points);
+  }
+
+  void flush_single_touch_frame() {
+    SingleTouchPoint point{};
+    if (single_touches_.take_move(point))
+      send_single_touch_point(point);
+  }
+
+  void send_single_touch_point(const SingleTouchPoint& point) {
+    if (touch_debug_)
+      std::fprintf(stdout, "[touch] single action=%u %.3f,%.3f\n",
+                   static_cast<unsigned>(point.action), point.x, point.y);
+    if (send_single_touch_)
+      send_single_touch_(point);
   }
 
   void send_touch_points(const std::vector<TouchPoint>& points) {
@@ -309,7 +376,10 @@ class TouchMapper {
   bool down_ = false;  // input-thread only
   // Touchscreen contacts (input-thread only), independent of the mouse state.
   TouchTracker touches_;
+  SingleTouchTracker single_touches_;
+  SingleTouchFn send_single_touch_;
   MultiTouchFn send_multitouch_;
+  bool multitouch_enabled_ = false;
   bool touch_debug_ = false;
   // Drag-motion coalescing (input-thread only). ~90 Hz mimics a touchscreen.
   std::chrono::steady_clock::time_point last_move_{};

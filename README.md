@@ -243,10 +243,10 @@ your display manager first if needed: `sudo systemctl stop gdm`).
   (forcing a non-native mode makes the monitor rescale and distort).
 - **Audio** plays through ALSA (`"default"` → PipeWire when present); mic is
   captured on Siri/phone-call.
-- **Touch / mouse** drive the CarPlay UI; touchscreen contacts use `0x17`
-  multi-touch snapshots by default. Each changed input frame carries all active
-  contacts, with a lifted contact included once as `Up`; a HW cursor follows the
-  mouse.
+- **Touch / mouse** drive the CarPlay UI; single-touch `0x05` input is the
+  default. Only the first finger is sent; additional fingers are ignored until
+  all contacts are lifted. Set `CARLINKIT_MULTITOUCH=1` to enable `0x17`
+  multi-touch snapshots. A HW cursor follows the mouse.
 - **Hotplug**: the dongle is auto-(re)connected; surprise removal is survived
   (the last frame stays on screen until video resumes).
 
@@ -273,6 +273,7 @@ Environment overrides:
 | `CARLINKIT_POINTER_GAIN=4` | Free mouse cursor speed multiplier (default 2.5) |
 | `CARLINKIT_DRAG_GAIN=5` | Cursor speed while a button is held — swipes/flings (default 5.0) |
 | `CARLINKIT_TOUCH_HZ=90` | Touch report rate while dragging; coalesces the mouse stream to a touchscreen-like rate so CarPlay flings register (default 90) |
+| `CARLINKIT_MULTITOUCH=1` | Enable `0x17` multi-touch instead of the default `0x05` single-touch mode |
 | `CARLINKIT_AUDIO_DEV=plughw:1,3` | ALSA playback device (default `default`) — see Audio setup |
 | `CARLINKIT_AUDIO_LATENCY_MS=120` | Playback buffer in ms; larger trades latency for fewer underrun clicks (default 120) |
 | `CARLINKIT_MIC_DEV=plughw:2,0` | ALSA capture device for Siri / calls (default `default`) |
